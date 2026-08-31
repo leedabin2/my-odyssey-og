@@ -1,0 +1,368 @@
+<title>사운드 진단</title>
+<style>
+:root{--paper:#eef4f9;--ink:#22333f;--soft:#6b7d8e;--line:#d3e2ee;--card:#fff;--acc:#2f6f9f}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--paper:#101d29;--ink:#e5eef5;--soft:#93a8ba;--line:#263d52;--card:#18293a;--acc:#7ab6e0}}
+:root[data-theme="dark"]{--paper:#101d29;--ink:#e5eef5;--soft:#93a8ba;--line:#263d52;--card:#18293a;--acc:#7ab6e0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);line-height:1.6;
+ font-family:"Apple SD Gothic Neo",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+.wrap{max-width:560px;margin:0 auto;padding:26px 16px 60px}
+h1{font-size:21px;margin:0 0 6px}
+p.lede{color:var(--soft);font-size:13.5px;margin:0 0 20px}
+h2{font-size:13px;color:var(--soft);letter-spacing:.05em;margin:26px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);padding:14px}
+button{display:block;width:100%;margin:0 0 8px;padding:13px 14px;font-size:15px;
+ background:var(--card);color:var(--ink);border:1px solid var(--line);cursor:pointer;
+ text-align:left;border-radius:0}
+button:active{background:var(--paper)}
+button b{color:var(--acc)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td{padding:5px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{color:var(--soft);width:44%}
+.v{font-family:ui-monospace,SFMono-Regular,monospace;word-break:break-all}
+#log{background:var(--card);border:1px solid var(--line);padding:12px;
+ font-family:ui-monospace,monospace;font-size:11px;white-space:pre-wrap;
+ max-height:240px;overflow:auto;word-break:break-all}
+</style>
+<div class="wrap">
+<h1>사운드 진단</h1>
+<p class="lede">
+  앱과 <b>똑같은 모듈</b>을 그대로 불러 돌립니다. 아이폰에서 열고 순서대로 눌러 보세요.
+  어디서 막히는지 가려집니다.
+</p>
+
+<h2>앱 코드로 소리내기</h2>
+<div class="card">
+  <button id="b1"><b>1.</b> 효과음 울리기</button>
+  <button id="b2"><b>2.</b> BGM 시작</button>
+  <button id="b3"><b>3.</b> BGM 정지</button>
+  <button id="b4"><b>4.</b> 소리 껐다 켜기 (컨텍스트 재생성)</button>
+</div>
+
+<h2>대조군 — 앱 코드를 거치지 않음</h2>
+<div class="card">
+  <button id="b5"><b>5.</b> 맨손 WebAudio 로 삐 소리</button>
+  <button id="b6"><b>6.</b> HTMLAudio 무음 재생</button>
+  <button id="b7"><b>7.</b> HTMLAudio 로 삐 소리 ← 무음스위치 판별</button>
+</div>
+
+<h2>상태</h2>
+<div class="card">
+  <table id="state"></table>
+  <button id="b8" style="margin-top:12px">새로고침</button>
+</div>
+
+<h2>기록</h2>
+<div id="log"></div>
+
+<h2>봐야 할 것</h2>
+<div class="card" style="font-size:13.5px">
+  <p style="margin:0 0 10px"><b>5번은 나는데 1번이 안 난다</b> → 우리 코드 문제입니다. state 값을 알려주세요.</p>
+  <p style="margin:0 0 10px"><b>5번도 안 나는데 7번은 난다</b> → iOS 무음 스위치입니다. WebAudio 자체가 막힌 것.</p>
+  <p style="margin:0 0 10px"><b>7번도 안 난다</b> → 폰 볼륨이 0이거나 토스 웹뷰가 소리를 막고 있습니다.</p>
+  <p style="margin:0"><b>전부 난다</b> → 앱에서만 안 나는 것이니 화면 전환 쪽을 봐야 합니다.</p>
+</div>
+</div>
+<script>
+(() => {
+  // src/lib/sound.ts
+  var STORAGE_KEY = "odyssey.sound";
+  var ctx = null;
+  var enabled = true;
+  function claimPlaybackSession() {
+    try {
+      const nav = navigator;
+      if (nav.audioSession) nav.audioSession.type = "playback";
+    } catch {
+    }
+  }
+  var SILENT_WAV = "data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA";
+  var kicked = false;
+  function kickSilentAudio() {
+    if (kicked) return;
+    kicked = true;
+    try {
+      const el = new Audio(SILENT_WAV);
+      el.setAttribute("playsinline", "");
+      el.volume = 0.01;
+      void el.play().catch(() => {
+        kicked = false;
+      });
+    } catch {
+      kicked = false;
+    }
+  }
+  try {
+    enabled = localStorage.getItem(STORAGE_KEY) !== "off";
+  } catch {
+  }
+  if (typeof document !== "undefined") {
+    const prime = () => {
+      if (!enabled) return;
+      claimPlaybackSession();
+      kickSilentAudio();
+      if (kicked) document.removeEventListener("pointerdown", prime);
+    };
+    document.addEventListener("pointerdown", prime);
+  }
+  function isBgmPlaying() {
+    return bgmTimer !== null;
+  }
+  function isSoundEnabled() {
+    return enabled;
+  }
+  function setSoundEnabled(on) {
+    enabled = on;
+    if (!on) {
+      stopBgm();
+    } else {
+      resetCtx();
+      claimPlaybackSession();
+      kickSilentAudio();
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, on ? "on" : "off");
+    } catch {
+    }
+  }
+  var MASTER_GAIN = 6;
+  var master = null;
+  function getMaster(audio) {
+    if (!master) {
+      master = audio.createGain();
+      master.gain.value = MASTER_GAIN;
+      master.connect(audio.destination);
+    }
+    return master;
+  }
+  var visibilityBound = false;
+  function getCtx() {
+    if (typeof AudioContext === "undefined") return null;
+    if (!ctx) {
+      claimPlaybackSession();
+      ctx = new AudioContext();
+      if (!visibilityBound) {
+        visibilityBound = true;
+        document.addEventListener("visibilitychange", () => {
+          if (!ctx) return;
+          if (document.hidden) void ctx.suspend();
+          else void ctx.resume();
+        });
+      }
+    }
+    return ctx;
+  }
+  function resetCtx() {
+    stopBgm();
+    master = null;
+    const old = ctx;
+    ctx = null;
+    if (old) void old.close().catch(() => void 0);
+  }
+  function whenRunning(run) {
+    const audio = getCtx();
+    if (!audio || document.hidden) return;
+    if (audio.state === "running") {
+      run(audio);
+      return;
+    }
+    const attempt = () => {
+      if (audio.state !== "closed") run(audio);
+    };
+    audio.resume().then(attempt, attempt);
+  }
+  function note(freq, startAt, duration, type = "square", volume = 0.04, dest) {
+    const audio = getCtx();
+    if (!audio) return;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    const t = audio.currentTime + startAt;
+    gain.gain.setValueAtTime(volume, t);
+    gain.gain.exponentialRampToValueAtTime(1e-4, t + duration);
+    osc.connect(gain).connect(dest != null ? dest : getMaster(audio));
+    osc.start(t);
+    osc.stop(t + duration + 0.02);
+  }
+  function play(fn) {
+    if (!enabled) return;
+    whenRunning(() => {
+      try {
+        fn();
+      } catch {
+      }
+    });
+  }
+  var sfxStart = () => play(() => {
+    note(196, 0, 0.18, "triangle", 0.06);
+    note(262, 0.16, 0.3, "triangle", 0.06);
+  });
+  var BGM_STEP = 0.26;
+  var BGM_MELODY = [
+    440,
+    523,
+    587,
+    659,
+    587,
+    523,
+    440,
+    392,
+    440,
+    523,
+    659,
+    784,
+    659,
+    587,
+    523,
+    440
+  ];
+  var BGM_BASS = [110, 0, 0, 0, 147, 0, 0, 0, 110, 0, 0, 0, 165, 0, 0, 0];
+  var bgmTimer = null;
+  var bgmGain = null;
+  var bgmGen = 0;
+  function bgmBar() {
+    const audio = getCtx();
+    if (!audio || !bgmGain) return;
+    BGM_MELODY.forEach((f, i) => {
+      note(f, i * BGM_STEP, 0.18, "triangle", 0.02, bgmGain);
+      if (i % 4 === 0) note(f * 2, i * BGM_STEP, 0.1, "square", 7e-3, bgmGain);
+    });
+    BGM_BASS.forEach((f, i) => {
+      if (f) note(f, i * BGM_STEP, 0.44, "triangle", 0.022, bgmGain);
+    });
+  }
+  function startBgm() {
+    if (!enabled || bgmTimer !== null) return;
+    const gen = ++bgmGen;
+    whenRunning((audio) => {
+      if (gen !== bgmGen || !enabled || bgmTimer !== null) return;
+      bgmGain = audio.createGain();
+      bgmGain.gain.value = 1;
+      bgmGain.connect(getMaster(audio));
+      bgmBar();
+      bgmTimer = window.setInterval(
+        () => {
+          if (!document.hidden) bgmBar();
+        },
+        BGM_MELODY.length * BGM_STEP * 1e3
+      );
+    });
+  }
+  function stopBgm() {
+    bgmGen++;
+    if (bgmTimer !== null) {
+      window.clearInterval(bgmTimer);
+      bgmTimer = null;
+    }
+    if (bgmGain) {
+      bgmGain.gain.value = 0;
+      bgmGain.disconnect();
+      bgmGain = null;
+    }
+  }
+
+  // tools/sounddebug/main.ts
+  var $ = (id) => document.getElementById(id);
+  var log = (msg) => {
+    const el = $("log");
+    el.textContent = `${(/* @__PURE__ */ new Date()).toISOString().slice(11, 23)}  ${msg}
+` + el.textContent;
+  };
+  var seen = [];
+  var Native = window.AudioContext;
+  window.AudioContext = function(...a) {
+    const c = new Native(...a);
+    seen.push(c);
+    log(`AudioContext \uC0DD\uC131 #${seen.length} state=${c.state}`);
+    return c;
+  };
+  window.AudioContext.prototype = Native.prototype;
+  function refresh() {
+    const c = seen[seen.length - 1];
+    const nav = navigator;
+    const rows = [
+      ["AudioContext \uAC1C\uC218", String(seen.length)],
+      ["state", c ? c.state : "(\uC544\uC9C1 \uC5C6\uC74C)"],
+      ["currentTime", c ? c.currentTime.toFixed(3) : "-"],
+      ["sampleRate", c ? String(c.sampleRate) : "-"],
+      ["\uC18C\uB9AC \uC124\uC815(\uC571)", isSoundEnabled() ? "\uCF1C\uC9D0" : "\uAEBC\uC9D0"],
+      ["BGM \uC7AC\uC0DD \uC911", isBgmPlaying() ? "\uC608" : "\uC544\uB2C8\uC624"],
+      ["audioSession \uC9C0\uC6D0", nav.audioSession ? `\uC608 (type=${nav.audioSession.type})` : "\uC544\uB2C8\uC624"],
+      ["document.hidden", String(document.hidden)],
+      ["UA", navigator.userAgent.slice(0, 80)]
+    ];
+    $("state").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td class="v">${v}</td></tr>`).join("");
+  }
+  var bind = (id, fn, label) => $(id).addEventListener("click", () => {
+    log(`\u25B6 ${label}`);
+    try {
+      fn();
+    } catch (e) {
+      log(`\u2717 \uC608\uC678: ${String(e)}`);
+    }
+    setTimeout(refresh, 120);
+  });
+  bind("b1", () => sfxStart(), "\uD6A8\uACFC\uC74C (\uC571 \uCF54\uB4DC)");
+  bind("b2", () => startBgm(), "BGM \uC2DC\uC791 (\uC571 \uCF54\uB4DC)");
+  bind("b3", () => stopBgm(), "BGM \uC815\uC9C0");
+  bind("b4", () => {
+    setSoundEnabled(false);
+    setSoundEnabled(true);
+    sfxStart();
+  }, "\uAED0\uB2E4 \uCF1C\uAE30 \u2192 \uCEE8\uD14D\uC2A4\uD2B8 \uC7AC\uC0DD\uC131");
+  bind("b5", () => {
+    const c = new Native();
+    void c.resume().then(() => {
+      const o = c.createOscillator();
+      const g = c.createGain();
+      g.gain.value = 0.3;
+      o.frequency.value = 660;
+      o.connect(g).connect(c.destination);
+      o.start();
+      o.stop(c.currentTime + 0.4);
+      log(`\uB9E8\uC190 WebAudio state=${c.state}`);
+    });
+  }, "\uB9E8\uC190 WebAudio (\uB300\uC870\uAD70)");
+  bind("b6", () => {
+    const a = new Audio(
+      "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA="
+    );
+    void a.play().then(
+      () => log("HTMLAudio \uC7AC\uC0DD \uC131\uACF5 (\uBB34\uC74C \uD30C\uC77C)"),
+      (e) => log(`HTMLAudio \uC2E4\uD328: ${String(e).slice(0, 60)}`)
+    );
+  }, "HTMLAudio \uC7AC\uC0DD (\uBB34\uC74C)");
+  bind("b7", () => {
+    const c = new Native();
+    const len = c.sampleRate * 0.4;
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = Math.sin(i / c.sampleRate * 880 * 2 * Math.PI) * 0.3;
+    const pcm = new Int16Array(len);
+    for (let i = 0; i < len; i++) pcm[i] = ch[i] * 32767;
+    const hdr = new ArrayBuffer(44);
+    const dv = new DataView(hdr);
+    const wr = (o, s) => [...s].forEach((c2, i) => dv.setUint8(o + i, c2.charCodeAt(0)));
+    wr(0, "RIFF");
+    dv.setUint32(4, 36 + pcm.byteLength, true);
+    wr(8, "WAVEfmt ");
+    dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true);
+    dv.setUint16(22, 1, true);
+    dv.setUint32(24, c.sampleRate, true);
+    dv.setUint32(28, c.sampleRate * 2, true);
+    dv.setUint16(32, 2, true);
+    dv.setUint16(34, 16, true);
+    wr(36, "data");
+    dv.setUint32(40, pcm.byteLength, true);
+    const blob = new Blob([hdr, pcm], { type: "audio/wav" });
+    const a = new Audio(URL.createObjectURL(blob));
+    void a.play().then(() => log("HTMLAudio(\uB4E4\uB9AC\uB294 \uC18C\uB9AC) \uC7AC\uC0DD \uC2DC\uC791"), (e) => log(`\uC2E4\uD328 ${String(e).slice(0, 60)}`));
+  }, "HTMLAudio \uB85C \uC090 \uC18C\uB9AC (\uBB34\uC74C\uC2A4\uC704\uCE58 \uD310\uBCC4)");
+  $("b8").addEventListener("click", refresh);
+  refresh();
+  log("\uC900\uBE44\uB428 \u2014 \uC704 \uBC84\uD2BC\uC744 \uB20C\uB7EC \uBCF4\uC138\uC694");
+})();
+
+</script>
